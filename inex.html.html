@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Local Services Alerts</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#14202b;--mu:#5d6b78;--ac:#0b6b5c;--on:#fff;--ok:#0f7a42;--warn:#a84e05;--bad:#b3261e;--bd:#dce1e6;--tint:#e5f3ef;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1418;--card:#18212a;--tx:#e8eef3;--mu:#9aa9b6;--ac:#43c0a8;--on:#06231d;--ok:#52d08a;--warn:#f0a050;--bad:#ff8a80;--bd:#2a3743;--tint:#16322d}}
+:root[data-theme="dark"]{--bg:#0e1418;--card:#18212a;--tx:#e8eef3;--mu:#9aa9b6;--ac:#43c0a8;--on:#06231d;--ok:#52d08a;--warn:#f0a050;--bad:#ff8a80;--bd:#2a3743;--tint:#16322d}
+html{color-scheme:light dark;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:84px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+header{padding:18px 16px 6px;max-width:640px;margin:0 auto}
+h1{font-size:21px;margin:0}
+.sub{color:var(--mu);font-size:14px;margin-top:2px}
+main{max-width:640px;margin:0 auto;padding:8px 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin:10px 0}
+.card h3{margin:0 0 2px;font-size:16px}
+.meta{color:var(--mu);font-size:14px}
+.alert{border-left:4px solid var(--warn);background:var(--tint)}
+.done{border-left:4px solid var(--ok)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid currentColor;margin-top:6px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+label{display:block;font-size:13px;color:var(--mu);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:11px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit}
+textarea{min-height:90px;resize:vertical}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px 16px;background:var(--ac);color:var(--on);cursor:pointer}
+button.alt{background:transparent;color:var(--ac);border:1px solid var(--ac)}
+button.small{padding:7px 12px;font-size:14px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.empty{text-align:center;color:var(--mu);padding:30px 10px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px);z-index:5}
+nav button{flex:1;background:none;color:var(--mu);border-radius:0;padding:12px 4px;font-size:12px;font-weight:600}
+nav button span{display:block;font-size:20px}
+nav button.on{color:var(--ac)}
+.note{font-size:13px;color:var(--mu);margin-top:10px}
+.banner{background:var(--tint);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}
+.seg{display:flex;gap:8px;margin:10px 0}
+.seg button{flex:1}
+.txt{white-space:pre-wrap;word-break:break-word;margin-top:6px}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">Local Services Alerts</h1><div class="sub" id="sub"></div></header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const DEF='On schedule',DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'],KEY='lsa-app-2';
+let tab='alerts',editId=null,cFilter='open',P=loadLocal();
+let db=null,user=null,uid=null,isAdmin=false,canW=true,loaded=false,slow=false,noDb=false;
+let services=[],complaints=[],resolved={};
+const cdocs={};
+const DAY=864e5;let gotC=false,gotR=false,purging=false;
+const expired=c=>{const x=resolved[c.id];return !!x&&Date.now()-x.at>DAY};
+const live=()=>complaints.filter(c=>!expired(c));
+const left=x=>Math.max(1,Math.ceil((x.at+DAY-Date.now())/36e5));
+function loadLocal(){try{const j=localStorage.getItem(KEY);if(j)return JSON.parse(j)}catch(e){}return{profile:null,follows:[]}}
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(P))}catch(e){}}
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mins=t=>{const[a,b]=String(t).split(':').map(Number);return a*60+b};
+const wards=()=>[...new Set(services.map(s=>s.ward))].sort();
+const wardOpts=sel=>wards().map(w=>`<option ${w===sel?'selected':''}>${esc(w)}</option>`).join('');
+const dayOpts=sel=>DAYS.map(d=>`<option ${d===sel?'selected':''}>${d}</option>`).join('');
+const nowHM=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const today=()=>DAYS[(new Date().getDay()+6)%7];
+const fmt=ts=>new Date(ts).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const $=id=>document.getElementById(id);
+const newId=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const cap=w=>w.charAt(0).toUpperCase()+w.slice(1);
+const wnorm=v=>{const x=String(v).trim().toLowerCase().replace(/^ward\s*/,'').replace(/[^a-z0-9]/g,'').replace(/^0+(?=.)/,'');return x?'Ward'+x.toUpperCase():''};
+const wnum=w=>String(w).replace(/^Ward/,'');
+const wlabel=w=>'Ward '+wnum(w);
+
+/* ---------- shared data ---------- */
+async function init(){
+  render();
+  const timer=setTimeout(()=>{if(!loaded){slow=true;render()}},10000);
+  try{
+    db=await claude.use('db');user=await claude.use('user');
+    if(user){isAdmin=await user.canEdit();uid=await user.id();const w=await user.can('data.write');canW=w!==false}
+  }catch(e){}
+  if(!db){noDb=true;clearTimeout(timer);render();return}
+  const onErr=()=>{slow=true;render()};
+  db.collection('services').onSnapshot(s=>{
+    services=s.docs.map(d=>Object.assign({id:d.id},d.data()));
+    if(!s.metadata.fromCache){loaded=true;slow=false;clearTimeout(timer)}
+    render();
+  },onErr);
+  db.collection('complaints').onSnapshot(s=>{
+    s.docs.forEach(d=>{cdocs[d.id]=d.data().items||[]});
+    const ids=new Set(s.docs.map(d=>d.id));Object.keys(cdocs).forEach(k=>{if(!ids.has(k))delete cdocs[k]});
+    complaints=[].concat(...Object.keys(cdocs).map(u=>cdocs[u].map(c=>Object.assign({uid:u},c)))).sort((a,b)=>b.ts-a.ts);
+    if(!s.metadata.fromCache)gotC=true;
+    render();purge();
+  },onErr);
+  db.collection('resolutions').onSnapshot(s=>{
+    resolved={};s.docs.forEach(d=>{resolved[d.id]=d.data()});
+    if(!s.metadata.fromCache)gotR=true;
+    render();purge();
+  },onErr);
+}
+async function purge(){
+  if(!db||purging||!gotC||!gotR)return;
+  const uids=Object.keys(cdocs).filter(u=>(isAdmin||u===uid)&&cdocs[u].some(c=>expired(c)));
+  const oldRes=isAdmin?Object.keys(resolved).filter(id=>Date.now()-resolved[id].at>DAY):[];
+  if(!uids.length&&!oldRes.length)return;
+  purging=true;
+  try{
+    for(const u of uids){await db.doc('complaints/'+u).set({items:cdocs[u].filter(c=>!expired(c))})}
+    for(const id of oldRes){await db.doc('resolutions/'+id).delete()}
+  }catch(e){}
+  purging=false;
+}
+async function w(fn){
+  if(!db){alert('Shared data is not available right now.');return false}
+  try{await fn();return true}catch(e){alert('Could not save: '+((e&&e.message)||'please try again')+'. You may not have permission to do this.');return false}
+}
+
+/* ---------- views ---------- */
+function svcCard(s,extra=''){
+  const bad=s.status!==DEF;
+  return `<div class="card ${bad?'alert':''}"><h3>${esc(s.name)}</h3>
+  <div class="meta">${esc(wlabel(s.ward))} · ${esc(s.day)} · ${esc(s.start)}–${esc(s.end)}</div>
+  <span class="tag ${bad?'warn':'ok'}">${esc(s.status)}</span>${extra}</div>`;
+}
+function banner(){
+  if(noDb)return `<div class="banner">Shared data is not available in this view. Open the published link while signed in.</div>`;
+  if(!loaded&&slow)return `<div class="banner">Still trying to reach the latest data. What you see may be out of date.</div>`;
+  if(!loaded)return `<div class="banner">Loading latest updates…</div>`;
+  return '';
+}
+function setup(){
+  const pn0=$('pn')?$('pn').value:'',pw0=$('pw')?$('pw').value:'';
+  $('app').innerHTML=banner()+`<div class="card"><h3>Welcome</h3><div class="meta">Tell us your ward so we can show services near your home.</div>
+  <label>Your name</label><input id="pn" autocomplete="name">
+  <label>Your ward number</label><input id="pw" inputmode="numeric" placeholder="Example: 12">
+  <div style="margin-top:14px"><button onclick="saveProfile()">Get started</button></div></div>`;
+  $('nav').innerHTML='';$('sub').textContent='Never miss a service again';
+  if(pn0)$('pn').value=pn0;if(pw0)$('pw').value=pw0;
+}
+function saveProfile(){
+  const n=$('pn').value.trim();if(!n){alert('Please enter your name.');return}
+  const wd=wnorm($('pw').value);if(!wd){alert('Please type your ward number.');return}
+  P.profile={name:n,ward:wd};saveLocal();render();
+}
+function vAlerts(){
+  const f=services.filter(s=>P.follows.includes(s.id));
+  const urgent=f.filter(s=>s.status!==DEF);
+  let h=banner()+`<div class="meta" style="margin:6px 0">Hello, ${esc(P.profile.name)}</div>`;
+  if(!f.length)return h+`<div class="empty">You are not following any service yet.<br><br><button onclick="go('follow')">Choose services</button></div>`;
+  h+=urgent.length?`<div class="card alert"><b>${urgent.length} update${urgent.length>1?'s':''} for you</b></div>`:`<div class="card"><b class="ok">All your services are running on schedule.</b></div>`;
+  return h+urgent.concat(f.filter(s=>s.status===DEF)).map(s=>svcCard(s)).join('');
+}
+function vSearch(){
+  return banner()+`<div class="card"><label>Ward number</label><input id="sw" inputmode="numeric" value="${esc(wnum(P.profile.ward))}" placeholder="Example: 12">
+  <div class="row"><div><label>Day</label><select id="sd">${dayOpts(today())}</select></div>
+  <div><label>Time</label><input id="st" type="time" value="${nowHM()}"></div></div>
+  <div style="margin-top:14px"><button onclick="doSearch()">Check availability</button></div></div><div id="res"></div>`;
+}
+function doSearch(){
+  if(!$('sw'))return;
+  const wd=wnorm($('sw').value),d=$('sd').value,t=$('st').value;if(!t)return;
+  const m=mins(t),r=services.filter(s=>s.ward===wd&&(s.day===d||s.day==='Daily'));
+  $('res').innerHTML=r.length?r.map(s=>{
+    let b;
+    if(m>=mins(s.start)&&m<=mins(s.end))b=`<span class="tag ok">Available at ${esc(t)}</span>`;
+    else if(m<mins(s.start))b=`<span class="tag warn">Opens at ${esc(s.start)}</span>`;
+    else b=`<span class="tag bad">Closed for the day</span>`;
+    return svcCard(s,'<br>'+b);
+  }).join(''):`<div class="empty">No services found for that ward and day.</div>`;
+}
+function vFollow(){
+  const l=services.filter(s=>s.ward===P.profile.ward);
+  return banner()+`<div class="meta" style="margin:6px 0">Services in ${esc(wlabel(P.profile.ward))}. Follow the ones you need.</div>`+
+  (l.map(s=>{const on=P.follows.includes(s.id);
+    return svcCard(s,`<div style="margin-top:10px"><button class="small ${on?'alt':''}" onclick="toggle('${esc(s.id)}')">${on?'Following ✓':'Follow'}</button></div>`)}).join('')||'<div class="empty">No services in your ward yet.</div>')+
+  `<div class="card"><label>Change my ward number</label><input id="cw" inputmode="numeric" value="${esc(wnum(P.profile.ward))}" placeholder="Example: 12">
+  <div style="margin-top:12px"><button class="small" onclick="chWard($('cw').value)">Update ward</button></div></div>`;
+}
+function toggle(id){const i=P.follows.indexOf(id);i<0?P.follows.push(id):P.follows.splice(i,1);saveLocal();render()}
+function chWard(v){const x=wnorm(v);if(!x){alert('Please type a ward number.');return}P.profile.ward=x;saveLocal();render()}
+
+/* ---------- complaints ---------- */
+function compCard(c,admin){
+  const r=resolved[c.id],mine=uid&&c.uid===uid;
+  let h=`<div class="card ${r?'done':'alert'}"><h3>${esc(c.service)}</h3>
+  <div class="meta">${esc(wlabel(c.ward))} · ${esc(c.name)}${mine?' (you)':''} · ${fmt(c.ts)}</div>
+  <div class="txt">${esc(c.text)}</div>
+  <span class="tag ${r?'ok':'warn'}">${r?'Completed '+fmt(r.at)+' · removed in '+left(r)+' h':'Open'}</span>`;
+  if(admin)h+=`<div style="margin-top:10px">${r?`<button class="small alt" onclick="reopen('${esc(c.id)}')">Reopen</button>`:`<button class="small" onclick="markDone('${esc(c.id)}')">Done ✓ Mark completed</button>`}</div>`;
+  return h+`</div>`;
+}
+function vComplaint(){
+  const l=services.filter(s=>s.ward===P.profile.ward);
+  const list=live().filter(c=>c.ward===P.profile.ward);
+  const can=db&&uid&&canW;
+  return banner()+`<div class="card"><h3>Raise a complaint</h3>
+  <div class="meta">Your complaint goes to the department and everyone in your ward can see its progress.</div>
+  <label>Service</label><select id="cs">${l.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}<option value="">Other / general</option></select>
+  <label>What is the problem?</label><textarea id="ct" maxlength="500" placeholder="Example: Garbage van has not come for 3 days"></textarea>
+  <div style="margin-top:14px"><button onclick="submitComplaint()" ${can?'':'disabled'}>Submit complaint</button></div>
+  ${can?'':'<div class="note">You need to be signed in with permission to post to submit a complaint. Ask the department to share the page with posting access.</div>'}</div>
+  <h3 style="margin:18px 0 0">Complaints in ${esc(wlabel(P.profile.ward))}</h3>`+
+  (list.map(c=>compCard(c,false)).join('')||'<div class="empty">No complaints yet.</div>');
+}
+async function submitComplaint(){
+  const text=$('ct').value.trim();if(!text){alert('Please describe the problem.');return}
+  const sid=$('cs').value,sv=services.find(s=>s.id===sid);
+  const c={id:newId('c'),name:P.profile.name,ward:P.profile.ward,service:sv?sv.name:'Other / general',text:text.slice(0,500),ts:Date.now()};
+  const ok=await w(async()=>{
+    const ref=db.doc('complaints/'+uid),cur=await ref.get();
+    const items=cur.exists?(cur.data().items||[]):[];
+    await ref.set({items:items.concat([c])});
+  });
+  if(ok){$('ct').value='';alert('Complaint submitted. You can follow its status here.')}
+}
+function markDone(id){w(()=>db.doc('resolutions/'+id).set({at:Date.now()}))}
+function reopen(id){w(()=>db.doc('resolutions/'+id).delete())}
+
+/* ---------- admin ---------- */
+function vAdmin(){
+  if(!isAdmin)return `<div class="card"><h3>Department only</h3><div class="meta">Only the department editors of this page can add services, post updates and close complaints.</div></div>`;
+  const lv=live(),open=lv.filter(c=>!resolved[c.id]),closed=lv.filter(c=>resolved[c.id]);
+  const shown=cFilter==='open'?open:closed;
+  return banner()+`<h3 style="margin:10px 0 0">Complaints</h3>
+  <div class="seg"><button class="${cFilter==='open'?'':'alt'}" onclick="cFilter='open';render()">Open (${open.length})</button>
+  <button class="${cFilter==='done'?'':'alt'}" onclick="cFilter='done';render()">Completed (${closed.length})</button></div>`+
+  (shown.map(c=>compCard(c,true)).join('')||`<div class="empty">${cFilter==='open'?'No open complaints.':'No completed complaints yet.'}</div>`)+
+  `<div class="card"><h3>Add a service</h3>
+  <label>Service name</label><input id="an"><label>Ward number</label><input id="aw" inputmode="numeric" placeholder="Example: 12">
+  <label>Day</label><select id="ad"><option>Daily</option>${dayOpts('')}</select>
+  <div class="row"><div><label>Start</label><input id="as" type="time"></div><div><label>End</label><input id="ae" type="time"></div></div>
+  <div style="margin-top:14px"><button onclick="addSvc()">Add service</button></div></div>
+  <h3 style="margin:18px 0 0">Post updates</h3>`+
+  (services.map(s=>s.id===editId?editForm(s):svcCard(s,`<label>New status or alert</label><input id="u${esc(s.id)}" placeholder="Example: delayed by 30 minutes">
+  <div class="row" style="margin-top:10px"><button class="small" onclick="setStatus('${esc(s.id)}')">Post update</button>
+  <button class="small alt" onclick="editId='${esc(s.id)}';render()">Edit</button>
+  <button class="small alt" onclick="delSvc('${esc(s.id)}')">Delete</button></div>`)).join('')||'<div class="empty">No services yet. Add the first one above.</div>');
+}
+function editForm(s){
+  return `<div class="card" style="border-color:var(--ac)"><h3>Edit service</h3>
+  <label>Service name</label><input id="en" value="${esc(s.name)}">
+  <label>Ward number</label><input id="ew" value="${esc(wnum(s.ward))}">
+  <label>Day</label><select id="ed">${['Daily',...DAYS].map(d=>`<option ${d===s.day?'selected':''}>${d}</option>`).join('')}</select>
+  <div class="row"><div><label>Start time</label><input id="es" type="time" value="${esc(s.start)}"></div><div><label>End time</label><input id="ee" type="time" value="${esc(s.end)}"></div></div>
+  <label>Status or alert</label><input id="et" value="${esc(s.status)}">
+  <div class="row" style="margin-top:14px"><button onclick="saveEdit('${esc(s.id)}')">Save changes</button><button class="alt" onclick="editId=null;render()">Cancel</button></div></div>`;
+}
+async function saveEdit(id){
+  const n=$('en').value.trim(),wd=$('ew').value.trim(),st=$('es').value,en=$('ee').value;
+  if(!n||!wnorm(wd)||!st||!en||mins(en)<=mins(st)){alert('Fill all fields. End time must be after start time.');return}
+  const ok=await w(()=>db.doc('services/'+id).set({name:n,ward:wnorm(wd),day:$('ed').value,start:st,end:en,status:$('et').value.trim()||DEF}));
+  if(ok){editId=null;render()}
+}
+async function addSvc(){
+  const n=$('an').value.trim(),wd=$('aw').value.trim(),st=$('as').value,en=$('ae').value;
+  if(!n||!wnorm(wd)||!st||!en||mins(en)<=mins(st)){alert('Fill all fields. End time must be after start time.');return}
+  const ok=await w(()=>db.doc('services/'+newId('s')).set({name:n,ward:wnorm(wd),day:$('ad').value,start:st,end:en,status:DEF}));
+  if(ok){['an','aw','as','ae'].forEach(i=>$(i).value='')}
+}
+function setStatus(id){
+  const v=$('u'+id).value.trim();
+  w(()=>db.doc('services/'+id).update({status:v||DEF}));
+}
+function delSvc(id){if(!confirm('Delete this service?'))return;w(()=>db.doc('services/'+id).delete())}
+
+/* ---------- shell ---------- */
+function go(t){tab=t;render();window.scrollTo(0,0)}
+function render(){
+  if(!P.profile){setup();return}
+  const tabs=[['alerts','🔔','Alerts'],['search','🔍','Search'],['follow','📍','Follow'],['complaint','📝','Complain']];
+  if(isAdmin)tabs.push(['admin','🛠️','Admin']);
+  if(tab==='admin'&&!isAdmin)tab='alerts';
+  /* keep what the person is typing when live data arrives */
+  const keep={},ae=document.activeElement;
+  document.querySelectorAll('#app input,#app select,#app textarea').forEach(e=>{if(e.id)keep[e.id]=e.value});
+  const focusId=ae&&ae.id&&$('app').contains(ae)?ae.id:null,ss=focusId&&ae.selectionStart!=null?[ae.selectionStart,ae.selectionEnd]:null;
+  $('sub').textContent='Ward '+wnum(P.profile.ward);
+  $('nav').innerHTML=tabs.map(t=>`<button class="${t[0]===tab?'on':''}" onclick="go('${t[0]}')"><span>${t[1]}</span>${t[2]}</button>`).join('');
+  $('app').innerHTML={alerts:vAlerts,search:vSearch,follow:vFollow,complaint:vComplaint,admin:vAdmin}[tab]();
+  Object.keys(keep).forEach(id=>{const e=$(id);if(e&&e.value!==keep[id]&&!(e.tagName==='SELECT'&&![...e.options].some(o=>(o.value||o.text)===keep[id])))e.value=keep[id]});
+  if(focusId&&$(focusId)){$(focusId).focus();try{if(ss)$(focusId).setSelectionRange(ss[0],ss[1])}catch(e){}}
+  if(tab==='search')doSearch();
+}
+init();
+setInterval(()=>{render();purge()},300000);
+</script>
+</body>
+</html>
